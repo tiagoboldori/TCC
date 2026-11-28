@@ -13,16 +13,17 @@ class SkipNode:
         self.forward = [None] * (level + 1)
 
 class SkipList(DSA_Interface):
-    def __init__(self, max_level=5, p=0.5):
+    def __init__(self, max_level=9, p=0.5, seed=2026):
         self.max_level = max_level
         self.p = p
         self.level = 0
         self.size = 0
         self.header = SkipNode(-1, None, max_level)
+        self._rng = random.Random(seed)
 
     def _random_level(self) -> int:
         lvl = 0
-        while random.random() < self.p and lvl < self.max_level - 1:
+        while self._rng.random() < self.p and lvl < self.max_level - 1:
             lvl += 1
         return lvl
 

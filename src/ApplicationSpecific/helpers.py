@@ -36,7 +36,9 @@ def is_acked(client, packet_id: int) -> bool:
 
 
 
-#============================================================================
+
+
+
 # Estimativa de RTT e timeout adaptativo
 # Jacobson/Karels + algoritmo de Karn (RFC 6298; Kurose & Ross, seção 3.5.3)
 class RttEstimator:

@@ -24,39 +24,45 @@ for _mod in (_executive_mod, _network_mod, _router_mod):
 # ========================================================================================
 
 # ====================================
-SEED = 42          
-#SEED = random.randrange(1_000_000) #basta comentar essa linha para fundamentação em materiais e metodos    
-NUM_CLIENTES   = 10         
-NUM_PACOTES    = 1000
-WINDOW_SIZE    = 500          
-BUFFER_SIZE    = 500         
-DATA_STRUCTURE = "LinkedList" #SkipList | LinkedList
+SEED = 2026
+SEED = random.randrange(1_000_000)  # basta comentar essa linha para fundamentação em materiais e metodos
+NUM_CLIENTES   = 15
+NUM_PACOTES    = 1500
+WINDOW_SIZE    = 256
+BUFFER_SIZE    = WINDOW_SIZE * 2
+DATA_STRUCTURE = "HashTable"  #LinkedList | SkipList | HashTable
 
-LATENCIA       = 123.5
-PERDA          = 0.01
+LATENCIA       = 100
+PERDA          = 0.02
 VARIANCIA      = 0.25
 
-UNTIL = 60_000_000 #1 minuto de tempo máximo
+UNTIL = 60_000_000  # 1 minuto de tempo máximo
 # ===========================================================
 
 
 random.seed(SEED)
 
 engine = Engine()
-
 router = Router()
 network_model = NetworkModel(router=router, engine=engine)
-
 executive = Executive(engine, network_model)
 
 
-#clientes 
+# clientes (origem e destino compartilham o mesmo tamanho de janela e buffer)
 for i in range(NUM_CLIENTES):
-    if i == 0:
-        client = Client(name=f"Client{i+1}", data_structure=DATA_STRUCTURE,
-                        window_size=WINDOW_SIZE, buffer_size=BUFFER_SIZE)
+    if i in (0, NUM_CLIENTES - 1):
+        client = Client(
+            name=f"Client{i+1}",
+            data_structure=DATA_STRUCTURE,
+            window_size=WINDOW_SIZE,
+            buffer_size=BUFFER_SIZE,
+        )
     else:
-        client = Client(name=f"Client{i+1}", data_structure=DATA_STRUCTURE)
+        client = Client(
+            name=f"Client{i+1}",
+            data_structure=DATA_STRUCTURE,
+            buffer_size=BUFFER_SIZE,
+        )
     network_model.clients.append(client)
 
 
@@ -69,7 +75,7 @@ for packet_id in range(NUM_PACOTES):
     )
 
 
-#adjacências
+# adjacências
 for a, b in zip(network_model.clients, network_model.clients[1:]):
     a.add_adj(b, Info(latencia=LATENCIA, perda=PERDA, variancia=VARIANCIA))
     b.add_adj(a, Info(latencia=LATENCIA, perda=PERDA, variancia=VARIANCIA))
@@ -77,13 +83,13 @@ for a, b in zip(network_model.clients, network_model.clients[1:]):
 
 activity_type = ActivityType.C_LOAD_PACKET
 
-#atividades
+# atividades
 print("[INICIALIZAÇÃO] Registrando eventos de teste...\n")
 for packet_id in range(NUM_PACOTES):
     cell = TimeCell(
-        name = f"B_arrival {source.get_name()} Packet{packet_id}",
-        time = 1,
-        action = partial(
+        name=f"B_arrival {source.get_name()} Packet{packet_id}",
+        time=1,
+        action=partial(
             executive.network_model.B_arrival,
             source,
             packet_id,
@@ -95,15 +101,16 @@ for packet_id in range(NUM_PACOTES):
 
 print("[INICIALIZAÇÃO] Topologia:")
 print("  " + " <-> ".join(c.get_name() for c in network_model.clients))
-print(f"  pacotes={NUM_PACOTES} | janela={WINDOW_SIZE} | buffer={BUFFER_SIZE} | "
-      f"latência={LATENCIA} | perda={PERDA} | estrutura={DATA_STRUCTURE} | seed={SEED}")
+print(
+    f"  pacotes={NUM_PACOTES} | janela={WINDOW_SIZE} | buffer={BUFFER_SIZE} | "
+    f"latência={LATENCIA} | perda={PERDA} | estrutura={DATA_STRUCTURE} | seed={SEED}"
+)
 
 print("\n[INICIALIZAÇÃO] Eventos agendados:")
 for time_cell in engine.get_time_cells():
     print(f"  - {time_cell.name} | horário={time_cell.time:.2f}")
 
 print()
-
 print("\n========== Início da simulação ==========\n")
 
 executive.run(until=UNTIL)
@@ -131,13 +138,14 @@ for cli in network_model.clients:
         print(f"    #{queue_item.get_packet_id()} | {queue_item.get_activity_type().name}")
 
 
-# verificação de entrega no destino
+# verificação de entrega no destino (pacotes contíguos são drenados para application_memory)
 destination = network_model.clients[-1]
 entregues = []
 corrompidos = []
 faltando = []
 for packet_id in range(NUM_PACOTES):
-    packet = destination.get_protocol_buffer().get_packet(packet_id)["packet"]
+    registro = destination.get_application_memory().get_packet(packet_id)
+    packet = registro["packet"] if registro is not None else None
     if packet is None:
         faltando.append(packet_id)
     elif packet.get_data() != f"Pacote{packet_id}":

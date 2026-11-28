@@ -16,6 +16,7 @@ from src.Engine import TimeCell
 
 ACK_OFFSET = 1_000_000
 NACK_OFFSET = 2_000_000
+NACK_THRESHOLD = 3
 
 
 class NetworkModel:
@@ -32,6 +33,8 @@ class NetworkModel:
 
         self.__total_processing_time = 0.0
         self.__total_lost_packets = 0
+        self.__sent_packets = set()
+        self.__retransmitted_packets = set()
 
     def get_total_processing_time(self):
         return self.__total_processing_time
@@ -176,8 +179,8 @@ class NetworkModel:
     #C_START_PROCESSING_SOURCE
     def C_start_processing_source(self, client: Client, packet_id: int, activity_type: ActivityType):
         #Validação de ACK -> Remoção de pacote do buffer respeitando implementações reais do Selective Repeat
-        # Validação de ACK / NACK será feita usando IDs Arbitrários de pacotes. -1000 - package_id -> ACK, -2000 - package_id -> NACK
-        # Implementar timeout para cada pacote enviado, caso não haja confirmação de recebimento (ACK)
+        # Validação de ACK / NACK será feita usando IDs Arbitrários de pacotes. -ACKOFFSET - package_id -> ACK, -NACKOFFSET - package_id -> NACK
+    
 
 
         #POLIR para confirmacao de primeiro pacote da janela
@@ -202,11 +205,18 @@ class NetworkModel:
                 f"[C][ACK] Cliente {client.get_name()}: ACK do pacote #{id} recebido; "
                 "atualizando janela de retransmissão."
             )
+
+            temp = client.get_protocol_buffer().get_packet(id)
+            ops = temp["time"] if temp is not None else 1
+            processing_time = 1 + ops * 0.5
+            self.set_total_processing_time(self.get_total_processing_time() + processing_time)
+
+            if window[window_index] != 1:
+                if id not in self.__retransmitted_packets:
+                    client.get_rtt_estimator().on_ack(id, self.engine.get_current_time())
+                client.get_protocol_buffer().remove_packet(id)
+
             window[window_index] = 1
-
-            client.get_rtt_estimator().on_ack(id, self.engine.get_current_time())
-
-            client.get_protocol_buffer().remove_packet(id)
 
             while window and window[0] == 1:
                 window.pop(0)
@@ -215,7 +225,7 @@ class NetworkModel:
 
             cell = TimeCell(
                 name = f"{client.get_name()} B_departure",
-                time = 0,
+                time = processing_time,
                 action = partial(
                     self.B_departure,
                     client
@@ -225,7 +235,6 @@ class NetworkModel:
             self.engine.schedule(cell)
 
             return
-
 
 
         # caso NACK package
@@ -245,10 +254,10 @@ class NetworkModel:
                 ))
                 return
 
-            if window[window_index] == 1:
+            if window[window_index] in (1,2):
                 print(
                     f"[C][NACK] Cliente {client.get_name()}: pacote #{id} já foi "
-                    "confirmado; ignorando NACK duplicado."
+                    "confirmado ou possui retransmissão via NACK em curso; ignorando NACK duplicado."
                 )
                 self.engine.schedule(TimeCell(
                     name=f"{client.get_name()} B_departure for C_process_nack",
@@ -261,7 +270,9 @@ class NetworkModel:
                 f"[C][NACK] Cliente {client.get_name()}: NACK do pacote #{id} recebido; "
                 "agendando retransmissão."
             )
-            window[window_index] = 0
+
+            #convenção usada quando uma retransmissão rapida esta proxima de timer antigo (rto)
+            window[window_index] = 2
 
             cell = TimeCell(
                 name = f"{client.get_name()} B_departure for C_process_nack",
@@ -271,7 +282,6 @@ class NetworkModel:
                     client
                 )
             )
-
             self.engine.schedule(cell)
 
             #start_transmission routine
@@ -286,7 +296,6 @@ class NetworkModel:
                 )
             )
             print(f"[B][AGENDADO] Retransmissão do pacote #{id} em 0 unidade de tempo.")
-
             self.engine.schedule(cell)
 
             return
@@ -307,11 +316,10 @@ class NetworkModel:
 
 
         temp = client.get_protocol_buffer().get_packet(packet_id)
-        packet = temp["packet"]
         time = temp["time"]
 
         #metrics
-        processing_time = 1 + time * 0.1
+        processing_time = 1 + time * 5
         self.set_total_processing_time(self.get_total_processing_time() + processing_time)
 
 
@@ -329,9 +337,7 @@ class NetworkModel:
                 client
             )
         )
-
         self.engine.schedule(cell)
-
             
         print(f"[B][AGENDADO] {cell.name.strip()} | horário={cell.time:.2f}.")
 
@@ -355,42 +361,167 @@ class NetworkModel:
 
 
     def C_start_processing_destination(self, client: Client, packet_id: int, activity_type: ActivityType):
-        processing_time = 0
+        temp = client.get_protocol_buffer().get_packet(packet_id)
 
-        #Transmissão de ACK para o source
-        cell = TimeCell(
-            name = f"{client.get_name()} B_arrival ",
-            time = processing_time,  
-            action = partial(
+        if temp is None or temp["packet"] is None:
+            print(
+                f"[C][DESTINO] Cliente {client.get_name()}: pacote #{packet_id} "
+                "não encontrado no buffer; processamento ignorado."
+            )
+            self.engine.schedule(TimeCell(
+                name=f"{client.get_name()} B_departure",
+                time=0,
+                action=partial(self.B_departure, client),
+            ))
+            return
+
+        packet = temp["packet"]
+        total_ops = temp["time"]
+
+        window = client.get_retransmission_window()
+        window_idx = packet_id - client.get_current_idx()
+
+        # Caso 1: Pacote duplicado já entregue anteriormente (à esquerda da janela)
+        if window_idx < 0:
+            client.get_protocol_buffer().remove_packet(packet_id)
+            processing_time = 1 + total_ops * 0.5
+            self.set_total_processing_time(self.get_total_processing_time() + processing_time)
+
+            self.engine.schedule(TimeCell(
+                name=f"{client.get_name()} B_arrival ",
+                time=processing_time,
+                action=partial(
+                    self.B_arrival,
+                    client,
+                    -(packet_id + ACK_OFFSET),
+                    ActivityType.C_START_TRANSMISSION_INVERTED
+                )
+            ))
+            self.engine.schedule(TimeCell(
+                name=f"{client.get_name()} B_departure ",
+                time=processing_time,
+                action=partial(self.B_departure, client)
+            ))
+            return
+
+        # Caso 2: Pacote além do limite superior da janela de recepção
+        if window_idx >= len(window):
+            client.get_protocol_buffer().remove_packet(packet_id)
+            processing_time = 1 + total_ops * 0.5
+            self.set_total_processing_time(self.get_total_processing_time() + processing_time)
+
+            self.engine.schedule(TimeCell(
+                name=f"{client.get_name()} B_departure ",
+                time=processing_time,
+                action=partial(self.B_departure, client)
+            ))
+            return
+
+        # Caso 3: Pacote duplicado dentro da janela atual (já recebido antes)
+        if window[window_idx] == 1:
+            processing_time = 1 + total_ops * 0.5
+            self.set_total_processing_time(self.get_total_processing_time() + processing_time)
+
+            self.engine.schedule(TimeCell(
+                name=f"{client.get_name()} B_arrival ",
+                time=processing_time,
+                action=partial(
+                    self.B_arrival,
+                    client,
+                    -(packet_id + ACK_OFFSET),
+                    ActivityType.C_START_TRANSMISSION_INVERTED
+                )
+            ))
+            self.engine.schedule(TimeCell(
+                name=f"{client.get_name()} B_departure ",
+                time=processing_time,
+                action=partial(self.B_departure, client)
+            ))
+            return
+
+        # Caso 4: Pacote novo válido dentro da janela
+        window[window_idx] = 1
+
+        # Dispara NACK para cada lacuna i somente no exato instante em que
+        # NACK_THRESHOLD pacotes posteriores a i tiverem chegado (absorve jitter
+        # leve da Distribuição Gamma e garante no máximo 1 NACK por lacuna)
+        nack_ids = []
+        if window_idx >= NACK_THRESHOLD:
+            for i in range(window_idx - NACK_THRESHOLD + 1):
+                if window[i] == 0:
+                    received_after = sum(1 for j in range(i + 1, window_idx + 1) if window[j] == 1)
+                    if received_after == NACK_THRESHOLD:
+                        nack_ids.append(client.get_current_idx() + i)
+
+        # Drena pacotes contíguos da base do protocol_buffer para application_memory
+        while window and window[0] == 1:
+            base_id = client.get_current_idx()
+            if base_id == packet_id:
+                base_packet = packet
+            else:
+                base_temp = client.get_protocol_buffer().get_packet(base_id)
+                if base_temp is not None and base_temp["packet"] is not None:
+                    base_packet = base_temp["packet"]
+                    total_ops += base_temp["time"]
+                else:
+                    base_packet = None
+
+            if base_packet is None:
+                window[0] = 0
+                break
+
+            client.get_protocol_buffer().remove_packet(base_id)
+            client.get_application_memory().add_packet(base_id, base_packet)
+
+            window.pop(0)
+            window.append(0)
+            client.set_current_idx(base_id + 1)
+
+        processing_time = 1 + total_ops * 0.5
+        self.set_total_processing_time(self.get_total_processing_time() + processing_time)
+
+        # Envia ACK individual do pacote recebido
+        self.engine.schedule(TimeCell(
+            name=f"{client.get_name()} B_arrival ",
+            time=processing_time,
+            action=partial(
                 self.B_arrival,
                 client,
-                - (packet_id+ACK_OFFSET),
+                -(packet_id + ACK_OFFSET),
                 ActivityType.C_START_TRANSMISSION_INVERTED
             )
-        )
-        self.engine.schedule(cell)
+        ))
 
+        # Envia NACKs para lacunas que atingiram o limiar de perda
+        for missing_id in nack_ids:
+            self.engine.schedule(TimeCell(
+                name=f"{client.get_name()} B_arrival ",
+                time=processing_time,
+                action=partial(
+                    self.B_arrival,
+                    client,
+                    -(missing_id + NACK_OFFSET),
+                    ActivityType.C_START_TRANSMISSION_INVERTED
+                )
+            ))
 
-        cell = TimeCell(
-            name = f"{client.get_name()} B_departure ",
-            time = processing_time,
-            action = partial(
-                self.B_departure,
-                client
-            )
-        )
-
-        self.engine.schedule(cell)
-        print(f"[B][AGENDADO] {cell.name.strip()} | horário={cell.time:.2f}.")
+        self.engine.schedule(TimeCell(
+            name=f"{client.get_name()} B_departure ",
+            time=processing_time,
+            action=partial(self.B_departure, client)
+        ))
 
 
 
     def C_start_processing_generic(self, client: Client, packet_id: int, activity_type: ActivityType, inverted=False):
+        if packet_id < 0:
+            processing_time = 1.0
+        else:
+            temp = client.get_protocol_buffer().get_packet(packet_id)
+            time = temp["time"]
+            processing_time = 1 + time * 0.5
         
-        temp = client.get_protocol_buffer().get_packet(packet_id)
-        packet = temp["packet"]
-        time = temp["time"]
-        processing_time =  1 + time * 0.1
+        
 
         #metrics
         self.set_total_processing_time(self.get_total_processing_time() + processing_time)
@@ -408,7 +539,6 @@ class NetworkModel:
                 client
             )
         )
-
         self.engine.schedule(cell)
 
             
@@ -513,7 +643,11 @@ class NetworkModel:
                     estimator = RttEstimator(initial_timeout=initial, max_timeout=4 * initial)
                     client.set_rtt_estimator(estimator)
 
-                estimator.on_send(packet_id, self.engine.get_current_time())
+                if packet_id not in self.__sent_packets:
+                    self.__sent_packets.add(packet_id)
+                    estimator.on_send(packet_id, self.engine.get_current_time())
+                else:
+                    self.__retransmitted_packets.add(packet_id)
 
                 cell = TimeCell(
                     name = f"{client.get_name()} B_arrival",
@@ -527,6 +661,11 @@ class NetworkModel:
                 )
                 self.engine.schedule(cell)
                 print(f"[B][TIMEOUT] {cell.name.strip()} | horário={cell.time:.2f}.")
+
+
+            # remoção para não armazenar nos nós intermediários (mesmo se houver perda no enlace)
+            if client != self.clients[0]:
+                client.get_protocol_buffer().remove_packet(packet_id)
 
             if info.get_perda() > random.random():
                 print(
@@ -553,10 +692,6 @@ class NetworkModel:
             self.engine.schedule(cell)
 
             next_client.get_protocol_buffer().add_packet(packet_id, packet)
-
-            #remoção para nao armazenar nos nós intermediários
-            if client != self.clients[0]:
-                client.get_protocol_buffer().remove_packet(packet_id)
 
             print(
                 f"[B][AGENDADO] {cell.name.strip()} no cliente {next_client.get_name()} "
@@ -706,9 +841,10 @@ class NetworkModel:
             f"[C][TIMEOUT] Cliente {client.get_name()}: expirou o tempo de confirmação "
             f"do pacote #{packet_id}."
         )
-        # Logic to retransmit the packet can be added here
+
         window = client.get_retransmission_window()
         window_index = packet_id - client.get_current_idx()
+
         if not 0 <= window_index < len(window):
             print(
                 f"[C][TIMEOUT] Pacote #{packet_id} já não pertence à janela atual; "
@@ -721,7 +857,10 @@ class NetworkModel:
                 "retransmissão desnecessária."
             )
 
-        
+        elif window[window_index] == 2:
+            window[window_index] = 0
+
+
         else:
             client.get_rtt_estimator().on_timeout()
             cell = TimeCell(
