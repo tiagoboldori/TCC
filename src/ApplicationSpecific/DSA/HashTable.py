@@ -32,14 +32,19 @@ class HashTable(DSA_Interface):
 
     def get_packet(self, packet_id) -> dict:
         time = 1  # Custo base: cálculo do hash e acesso direto ao bucket
+
         index = self._hash(packet_id)
+        time+=1
+
         current = self.__buckets[index]
+        time+=1
 
         while current is not None:
             time += 1  # Contabiliza cada comparação/nó percorrido na cadeia de colisão
             if current.get_id() == packet_id:
                 return {"packet": current.get_packet(), "time": time}
             current = current.next
+            time += 1
 
         return {"packet": None, "time": time}
 

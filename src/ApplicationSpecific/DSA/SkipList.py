@@ -57,14 +57,19 @@ class SkipList(DSA_Interface):
         self.size += 1
 
     def get_packet(self, packet_id):
+        time = 1
+
         current = self.header
-        time = 1  # Custo base da operação
+        time += 1  # Custo base da operação
 
         # Desce do nível mais alto em uso até o nível 0
         for i in range(self.level, -1, -1):
             while current.forward[i] is not None and current.forward[i].packet_id < packet_id:
+                time += 1
+                
                 current = current.forward[i]
                 time += 1  # Contabiliza cada salto horizontal
+            time+=1
 
         # Avança para o nó candidato no nível 0
         current = current.forward[0]

@@ -208,7 +208,7 @@ class NetworkModel:
 
             temp = client.get_protocol_buffer().get_packet(id)
             ops = temp["time"] if temp is not None else 1
-            processing_time = 1 + ops * 0.5
+            processing_time = 1 + ops * 0.1
             self.set_total_processing_time(self.get_total_processing_time() + processing_time)
 
             if window[window_index] != 1:
@@ -384,7 +384,7 @@ class NetworkModel:
         # Caso 1: Pacote duplicado já entregue anteriormente (à esquerda da janela)
         if window_idx < 0:
             client.get_protocol_buffer().remove_packet(packet_id)
-            processing_time = 1 + total_ops * 0.5
+            processing_time = 1 + total_ops * 0.1
             self.set_total_processing_time(self.get_total_processing_time() + processing_time)
 
             self.engine.schedule(TimeCell(
@@ -407,7 +407,7 @@ class NetworkModel:
         # Caso 2: Pacote além do limite superior da janela de recepção
         if window_idx >= len(window):
             client.get_protocol_buffer().remove_packet(packet_id)
-            processing_time = 1 + total_ops * 0.5
+            processing_time = 1 + total_ops * 0.1
             self.set_total_processing_time(self.get_total_processing_time() + processing_time)
 
             self.engine.schedule(TimeCell(
@@ -419,7 +419,7 @@ class NetworkModel:
 
         # Caso 3: Pacote duplicado dentro da janela atual (já recebido antes)
         if window[window_idx] == 1:
-            processing_time = 1 + total_ops * 0.5
+            processing_time = 1 + total_ops * 0.1
             self.set_total_processing_time(self.get_total_processing_time() + processing_time)
 
             self.engine.schedule(TimeCell(
@@ -477,7 +477,7 @@ class NetworkModel:
             window.append(0)
             client.set_current_idx(base_id + 1)
 
-        processing_time = 1 + total_ops * 0.5
+        processing_time = 1 + total_ops * 0.1
         self.set_total_processing_time(self.get_total_processing_time() + processing_time)
 
         # Envia ACK individual do pacote recebido
@@ -519,7 +519,7 @@ class NetworkModel:
         else:
             temp = client.get_protocol_buffer().get_packet(packet_id)
             time = temp["time"]
-            processing_time = 1 + time * 0.5
+            processing_time = 1 + time * 0.1
         
         
 

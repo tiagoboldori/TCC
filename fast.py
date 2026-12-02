@@ -24,19 +24,20 @@ for _mod in (_executive_mod, _network_mod, _router_mod):
 # ========================================================================================
 
 # ====================================
+# SEED = random.randrange(1_000_000)  # basta comentar essa linha para fundamentação em materiais e metodos
+
 SEED = 2026
-SEED = random.randrange(1_000_000)  # basta comentar essa linha para fundamentação em materiais e metodos
 NUM_CLIENTES   = 15
-NUM_PACOTES    = 1500
-WINDOW_SIZE    = 256
+NUM_PACOTES    = 2500
+WINDOW_SIZE    = 500
 BUFFER_SIZE    = WINDOW_SIZE * 2
 DATA_STRUCTURE = "HashTable"  #LinkedList | SkipList | HashTable
 
-LATENCIA       = 100
-PERDA          = 0.02
-VARIANCIA      = 0.25
+LATENCIA       = 300
+PERDA          = 0.10
+VARIANCIA      = 8100
 
-UNTIL = 60_000_000  # 1 minuto de tempo máximo
+UNTIL = 500_000_000  # 1 minuto de tempo máximo
 # ===========================================================
 
 
@@ -85,6 +86,7 @@ activity_type = ActivityType.C_LOAD_PACKET
 
 # atividades
 print("[INICIALIZAÇÃO] Registrando eventos de teste...\n")
+
 for packet_id in range(NUM_PACOTES):
     cell = TimeCell(
         name=f"B_arrival {source.get_name()} Packet{packet_id}",

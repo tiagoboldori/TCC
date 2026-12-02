@@ -28,13 +28,16 @@ class LinkedList(DSA_Interface):
 
     def get_packet(self, packet_id) -> dict:
         time = 1
+
         current = self.__head
+        time+=1
 
         while current is not None:
             time += 1
             if current.get_id() == packet_id:
                 return {"packet": current.get_packet(), "time": time}
             current = current.next
+            time += 1
 
         return {"packet": None, "time": time}
 
