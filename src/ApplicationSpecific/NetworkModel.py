@@ -36,6 +36,13 @@ class NetworkModel:
         self.__sent_packets = set()
         self.__retransmitted_packets = set()
 
+        # instante em que a origem recebe a confirmação que completa a transferência
+        # (base da janela alcança o total de pacotes); None enquanto não concluir
+        self.__completion_time = None
+
+    def get_completion_time(self):
+        return self.__completion_time
+
     def get_total_processing_time(self):
         return self.__total_processing_time
     def set_total_processing_time(self, total_processing_time):
@@ -223,6 +230,11 @@ class NetworkModel:
                 window.append(0)
                 client.set_current_idx(client.get_current_idx() + 1)
 
+            # tempo de conclusão: todos os pacotes da memória de aplicação confirmados.
+            # Eventos posteriores (timeouts residuais) não entram nesta métrica.
+            if self.__completion_time is None and client.get_current_idx() >= client.get_application_memory().get_size():
+                self.__completion_time = self.engine.get_current_time() + processing_time
+
             cell = TimeCell(
                 name = f"{client.get_name()} B_departure",
                 time = processing_time,
@@ -319,7 +331,7 @@ class NetworkModel:
         time = temp["time"]
 
         #metrics
-        processing_time = 1 + time * 5
+        processing_time = 1 + time * 0.1
         self.set_total_processing_time(self.get_total_processing_time() + processing_time)
 
 
