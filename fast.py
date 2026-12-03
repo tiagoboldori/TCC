@@ -16,20 +16,20 @@ from simulacao import executar
 
 
 # ====================================
-# SEED = random.randrange(1_000_000)  # basta comentar essa linha para fundamentação em materiais e metodos
+SEED = random.randrange(1_000_000)  # basta comentar essa linha para fundamentação em materiais e metodos
 
-SEED = 2026
-NUM_CLIENTES   = 15
+#SEED = 2026
+NUM_CLIENTES   = 10
 NUM_PACOTES    = 2500
 WINDOW_SIZE    = 500
 BUFFER_SIZE    = WINDOW_SIZE * 2
 ESTRUTURAS     = ["LinkedList", "SkipList", "HashTable"]   # todas rodam o mesmo cenário
 
 LATENCIA       = 300
-PERDA          = 0.10
-VARIANCIA      = 8100
+PERDA          = 0.05
+VARIANCIA      = 2025
 
-UNTIL = 500_000_000  # 1 minuto de tempo máximo
+UNTIL = 500_000_000 
 
 PARALELO = True   # True: cada estrutura roda num processo separado (mesmo resultado, mais rápido)
 # ===========================================================
