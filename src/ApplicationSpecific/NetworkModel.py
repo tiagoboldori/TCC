@@ -18,6 +18,12 @@ ACK_OFFSET = 1_000_000
 NACK_OFFSET = 2_000_000
 NACK_THRESHOLD = 3
 
+# Enlace FIFO: um pacote não chega antes do anterior no mesmo enlace e sentido.
+# A latência continua sendo sorteada pela distribuição Gamma; se o sorteio fizer o pacote
+# ultrapassar o anterior, a chegada é ajustada para logo depois dele.
+ENLACE_FIFO = True
+FIFO_EPSILON = 1e-6
+
 
 class NetworkModel:
     def __init__(self, router, engine):
@@ -39,6 +45,17 @@ class NetworkModel:
         # instante em que a origem recebe a confirmação que completa a transferência
         # (base da janela alcança o total de pacotes); None enquanto não concluir
         self.__completion_time = None
+
+    def atraso_enlace(self, info: Info) -> float:
+        # sorteio da Gamma (com o piso físico) para este pacote
+        latencia = info.get_latencia_simulada()
+        if not ENLACE_FIFO:
+            return latencia
+
+        agora = self.engine.get_current_time()
+        chegada = max(agora + latencia, info.get_ultima_chegada() + FIFO_EPSILON)
+        info.set_ultima_chegada(chegada)
+        return chegada - agora
 
     def get_completion_time(self):
         return self.__completion_time
@@ -692,7 +709,7 @@ class NetworkModel:
 
             cell = TimeCell(
                 name = f"{next_client.get_name()} B_arrival",
-                time = info.get_latencia_simulada(),
+                time = self.atraso_enlace(info),
                 action = partial(
                     self.B_arrival,
                     next_client,
@@ -777,7 +794,7 @@ class NetworkModel:
 
             cell = TimeCell(
                 name = f"{next_client.get_name()} B_arrival",
-                time = info.get_latencia_simulada(),
+                time = self.atraso_enlace(info),
                 action = partial(
                     self.B_arrival,
                     next_client,

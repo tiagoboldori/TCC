@@ -14,6 +14,16 @@ class Info:
         self.__beta = self.__variancia / self.__latencia
         self.__alpha = self.__latencia / self.__beta
 
+        # Enlace FIFO: instante de chegada do último pacote entregue neste enlace (neste sentido).
+        # Cada sentido de um enlace tem sua própria instância de Info.
+        self.__ultima_chegada = 0.0
+
+    def get_ultima_chegada(self) -> float:
+        return self.__ultima_chegada
+
+    def set_ultima_chegada(self, instante: float) -> None:
+        self.__ultima_chegada = instante
+
     def set_latencia(self, latencia: float) -> None:
         self.__latencia = latencia
 
