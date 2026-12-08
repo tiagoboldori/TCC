@@ -33,6 +33,11 @@ CUSTO_OPERACAO = 0.2
 # ACK/NACK (quadros pequenos) não são serializados. 0 desliga a serialização.
 TEMPO_SERIALIZACAO = 10
 
+# Pacing na origem: o pacote só é entregue ao enlace quando ele está livre; enquanto isso
+# espera no transporte, sem iniciar o temporizador de retransmissão (RFC 9002, seção 7.7).
+# Sem pacing, a origem despeja a janela no enlace e a fila infla o RTT, gerando timeouts falsos.
+PACING_ORIGEM = True
+
 
 class NetworkModel:
     def __init__(self, router, engine):
@@ -670,6 +675,16 @@ class NetworkModel:
             print(f"[B][AGENDADO] {cell.name.strip()} | horário={cell.time:.2f}.")
 
 
+
+            # pacing na origem: aguarda o enlace ficar livre antes de transmitir
+            agora = self.engine.get_current_time()
+            if PACING_ORIGEM and client == self.clients[0] and info.get_livre_em() > agora + FIFO_EPSILON:
+                self.engine.schedule(TimeCell(
+                    name=f"{client.get_name()} B_arrival (pacing)",
+                    time=info.get_livre_em() - agora,
+                    action=partial(self.B_arrival, client, packet_id, ActivityType.C_START_TRANSMISSION)
+                ))
+                return
 
             #AGENDAMENTO DE TIMEOUT
             #pendente correção do tempo de RTT
