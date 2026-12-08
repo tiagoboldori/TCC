@@ -18,11 +18,20 @@ class Info:
         # Cada sentido de um enlace tem sua própria instância de Info.
         self.__ultima_chegada = 0.0
 
+        # Serialização: instante em que o enlace (neste sentido) termina de transmitir o pacote atual.
+        self.__livre_em = 0.0
+
     def get_ultima_chegada(self) -> float:
         return self.__ultima_chegada
 
     def set_ultima_chegada(self, instante: float) -> None:
         self.__ultima_chegada = instante
+
+    def get_livre_em(self) -> float:
+        return self.__livre_em
+
+    def set_livre_em(self, instante: float) -> None:
+        self.__livre_em = instante
 
     def set_latencia(self, latencia: float) -> None:
         self.__latencia = latencia

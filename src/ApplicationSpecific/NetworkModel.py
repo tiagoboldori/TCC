@@ -24,6 +24,15 @@ NACK_THRESHOLD = 3
 ENLACE_FIFO = True
 FIFO_EPSILON = 1e-6
 
+# Custo de uma operação elementar de busca (u.t.). Com latência média de 300 u.t.,
+# 0.2 equivale à proporção 1:1500 entre operação elementar e travessia do enlace.
+CUSTO_OPERACAO = 0.2
+
+# Serialização simplificada: cada pacote de dados ocupa o enlace por um tempo fixo
+# antes de começar a propagar; o próximo pacote no mesmo enlace espera o anterior sair.
+# ACK/NACK (quadros pequenos) não são serializados. 0 desliga a serialização.
+TEMPO_SERIALIZACAO = 10
+
 
 class NetworkModel:
     def __init__(self, router, engine):
@@ -46,15 +55,24 @@ class NetworkModel:
         # (base da janela alcança o total de pacotes); None enquanto não concluir
         self.__completion_time = None
 
-    def atraso_enlace(self, info: Info) -> float:
-        # sorteio da Gamma (com o piso físico) para este pacote
-        latencia = info.get_latencia_simulada()
-        if not ENLACE_FIFO:
-            return latencia
-
+    def atraso_enlace(self, info: Info, serializar: bool = False) -> float:
         agora = self.engine.get_current_time()
-        chegada = max(agora + latencia, info.get_ultima_chegada() + FIFO_EPSILON)
-        info.set_ultima_chegada(chegada)
+
+        # serialização: o pacote só começa a propagar depois que o anterior saiu do enlace
+        inicio_propagacao = agora
+        if serializar and TEMPO_SERIALIZACAO > 0:
+            fim_serializacao = max(agora, info.get_livre_em()) + TEMPO_SERIALIZACAO
+            info.set_livre_em(fim_serializacao)
+            inicio_propagacao = fim_serializacao
+
+        # sorteio da Gamma (com o piso físico) para este pacote
+        chegada = inicio_propagacao + info.get_latencia_simulada()
+
+        # FIFO: o pacote não chega antes do anterior no mesmo enlace e sentido
+        if ENLACE_FIFO:
+            chegada = max(chegada, info.get_ultima_chegada() + FIFO_EPSILON)
+            info.set_ultima_chegada(chegada)
+
         return chegada - agora
 
     def get_completion_time(self):
@@ -232,7 +250,7 @@ class NetworkModel:
 
             temp = client.get_protocol_buffer().get_packet(id)
             ops = temp["time"] if temp is not None else 1
-            processing_time = 1 + ops * 0.1
+            processing_time = 1 + ops * CUSTO_OPERACAO
             self.set_total_processing_time(self.get_total_processing_time() + processing_time)
 
             if window[window_index] != 1:
@@ -348,7 +366,7 @@ class NetworkModel:
         time = temp["time"]
 
         #metrics
-        processing_time = 1 + time * 0.1
+        processing_time = 1 + time * CUSTO_OPERACAO
         self.set_total_processing_time(self.get_total_processing_time() + processing_time)
 
 
@@ -413,7 +431,7 @@ class NetworkModel:
         # Caso 1: Pacote duplicado já entregue anteriormente (à esquerda da janela)
         if window_idx < 0:
             client.get_protocol_buffer().remove_packet(packet_id)
-            processing_time = 1 + total_ops * 0.1
+            processing_time = 1 + total_ops * CUSTO_OPERACAO
             self.set_total_processing_time(self.get_total_processing_time() + processing_time)
 
             self.engine.schedule(TimeCell(
@@ -436,7 +454,7 @@ class NetworkModel:
         # Caso 2: Pacote além do limite superior da janela de recepção
         if window_idx >= len(window):
             client.get_protocol_buffer().remove_packet(packet_id)
-            processing_time = 1 + total_ops * 0.1
+            processing_time = 1 + total_ops * CUSTO_OPERACAO
             self.set_total_processing_time(self.get_total_processing_time() + processing_time)
 
             self.engine.schedule(TimeCell(
@@ -448,7 +466,7 @@ class NetworkModel:
 
         # Caso 3: Pacote duplicado dentro da janela atual (já recebido antes)
         if window[window_idx] == 1:
-            processing_time = 1 + total_ops * 0.1
+            processing_time = 1 + total_ops * CUSTO_OPERACAO
             self.set_total_processing_time(self.get_total_processing_time() + processing_time)
 
             self.engine.schedule(TimeCell(
@@ -506,7 +524,7 @@ class NetworkModel:
             window.append(0)
             client.set_current_idx(base_id + 1)
 
-        processing_time = 1 + total_ops * 0.1
+        processing_time = 1 + total_ops * CUSTO_OPERACAO
         self.set_total_processing_time(self.get_total_processing_time() + processing_time)
 
         # Envia ACK individual do pacote recebido
@@ -548,7 +566,7 @@ class NetworkModel:
         else:
             temp = client.get_protocol_buffer().get_packet(packet_id)
             time = temp["time"]
-            processing_time = 1 + time * 0.1
+            processing_time = 1 + time * CUSTO_OPERACAO
         
         
 
@@ -709,7 +727,7 @@ class NetworkModel:
 
             cell = TimeCell(
                 name = f"{next_client.get_name()} B_arrival",
-                time = self.atraso_enlace(info),
+                time = self.atraso_enlace(info, serializar=True),
                 action = partial(
                     self.B_arrival,
                     next_client,

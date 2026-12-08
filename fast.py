@@ -20,7 +20,7 @@ SEED = random.randrange(1_000_000)  # basta comentar essa linha para fundamenta√
 
 #SEED = 2026
 NUM_CLIENTES   = 10
-NUM_PACOTES    = 2500
+NUM_PACOTES    = 4500
 WINDOW_SIZE    = 500
 BUFFER_SIZE    = WINDOW_SIZE * 2
 ESTRUTURAS     = ["LinkedList", "SkipList", "HashTable"]   # todas rodam o mesmo cen√°rio
