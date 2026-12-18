@@ -1,16 +1,26 @@
 """
 Execução de um cenário e relatório comparativo entre estruturas de dados.
 
-Usado por main.py (com o log detalhado da simulação) e por fast.py (silencioso).
+Usado por main.py (com o log detalhado da simulação), por fast.py (silencioso) e
+por lote.py (vários cenários e seeds).
 Todos os tempos são em unidades de tempo (ut) da simulação.
 
 Cada estrutura roda o mesmo cenário (mesma topologia, enlaces e seed). O relatório
 mostra os resultados de cada uma e o ganho relativo em relação ao pior caso
 (a estrutura com o maior tempo de conclusão).
+
+executar_lote() repete o cenário para várias seeds (uma execução por estrutura e
+seed) e grava os resultados e as estatísticas em CSV.
 """
 
+import csv
+import json
+import math
+import os
 import random
-from concurrent.futures import ProcessPoolExecutor
+import statistics
+import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from functools import partial
 from math import inf
 
@@ -243,3 +253,232 @@ def executar(cfg, estruturas, ao_iniciar=None, paralelo=False):
 
     imprimir_comparacao(resultados)
     return resultados
+
+
+# ------------------------------------------------------------------ lote (várias seeds)
+def silenciar_logs():
+    """Desliga os prints da simulação (Executive, NetworkModel e Router)."""
+    import src.Executive as executive_mod
+    import src.ApplicationSpecific.NetworkModel as network_mod
+    import src.ApplicationSpecific.Router as router_mod
+
+    def _sem_print(*args, **kwargs):
+        pass
+
+    for mod in (executive_mod, network_mod, router_mod):
+        mod.print = _sem_print
+
+
+def _simular_execucao(nome_cenario, cfg, estrutura, seed):
+    """Uma execução do lote: cenário + estrutura + seed. Roda num processo do pool."""
+    inicio = time.time()
+    r = simular(dict(cfg, SEED=seed), estrutura)
+    conclusao = r["conclusao"] if r["concluiu"] else None
+    return {
+        "cenario": nome_cenario,
+        "estrutura": estrutura,
+        "seed": seed,
+        "concluiu": r["concluiu"],
+        "tempo_conclusao": conclusao,
+        "tempo_processamento": r["cpu_total"],
+        "vazao_efetiva": r["num_pacotes"] / conclusao * 1000 if conclusao else None,
+        "perdas_enlace": r["perdas_enlace"],
+        "integros": r["integros"],
+        "num_pacotes": r["num_pacotes"],
+        "segundos": round(time.time() - inicio, 2),
+    }
+
+
+def _ic95(valores):
+    """Meia-largura do intervalo de confiança de 95% da média (aproximação normal)."""
+    if len(valores) < 2:
+        return None
+    return 1.96 * statistics.stdev(valores) / math.sqrt(len(valores))
+
+
+def _p_pareado(diferencas):
+    """
+    p-valor bicaudal do teste t pareado com aproximação normal da estatística t.
+    Adequado para amostras grandes (n >= 30); com poucas seeds o valor é só indicativo.
+    """
+    if len(diferencas) < 2:
+        return None
+    desvio = statistics.stdev(diferencas)
+    if desvio == 0:
+        return 0.0 if statistics.mean(diferencas) != 0 else 1.0
+    z = statistics.mean(diferencas) / (desvio / math.sqrt(len(diferencas)))
+    return math.erfc(abs(z) / math.sqrt(2))
+
+
+def _estatisticas(valores, prefixo):
+    if not valores:
+        return {f"{prefixo}_media": None}
+    multiplos = len(valores) > 1
+    return {
+        f"{prefixo}_media": statistics.mean(valores),
+        f"{prefixo}_dp": statistics.stdev(valores) if multiplos else None,
+        f"{prefixo}_ic95": _ic95(valores),
+        f"{prefixo}_mediana": statistics.median(valores),
+        f"{prefixo}_min": min(valores),
+        f"{prefixo}_max": max(valores),
+    }
+
+
+def _salvar_csv(caminho, linhas):
+    """CSV no padrão do Excel em português: separador ';' e vírgula decimal."""
+    campos = []
+    for linha in linhas:
+        campos += [k for k in linha if k not in campos]
+    with open(caminho, "w", newline="", encoding="utf-8-sig") as f:
+        escritor = csv.DictWriter(f, fieldnames=campos, delimiter=";")
+        escritor.writeheader()
+        for linha in linhas:
+            escritor.writerow({k: (f"{v:.4f}".replace(".", ",") if isinstance(v, float) else v)
+                               for k, v in linha.items()})
+
+
+def consolidar_lote(execucoes, cenarios, estruturas):
+    """Resumo por cenário/estrutura e comparações pareadas (mesma seed) entre estruturas."""
+    indice = {(e["cenario"], e["estrutura"], e["seed"]): e for e in execucoes}
+    resumo, comparacoes = [], []
+
+    for nome in cenarios:
+        seeds = sorted({e["seed"] for e in execucoes if e["cenario"] == nome})
+
+        for estrutura in estruturas:
+            grupo = [indice[(nome, estrutura, s)] for s in seeds if (nome, estrutura, s) in indice]
+            concluidas = [e for e in grupo if e["concluiu"]]
+            linha = {"cenario": nome, "estrutura": estrutura, "execucoes": len(grupo), "concluidas": len(concluidas)}
+            linha.update(_estatisticas([e["tempo_conclusao"] for e in concluidas], "tempo_conclusao"))
+            linha.update(_estatisticas([e["tempo_processamento"] for e in grupo], "tempo_processamento"))
+            linha.update(_estatisticas([e["vazao_efetiva"] for e in concluidas], "vazao_efetiva"))
+            linha.update(_estatisticas([e["perdas_enlace"] for e in grupo], "perdas_enlace"))
+            resumo.append(linha)
+
+        # cada estrutura é comparada com as anteriores da lista (ex.: SkipList x LinkedList,
+        # HashTable x LinkedList, HashTable x SkipList), usando só as seeds em que as duas concluíram
+        for i, referencia in enumerate(estruturas):
+            for estrutura in estruturas[i + 1:]:
+                pares = [(indice[(nome, estrutura, s)], indice[(nome, referencia, s)]) for s in seeds
+                         if (nome, estrutura, s) in indice and (nome, referencia, s) in indice
+                         and indice[(nome, estrutura, s)]["concluiu"] and indice[(nome, referencia, s)]["concluiu"]]
+                if not pares:
+                    continue
+                ganho_tempo = [(b["tempo_conclusao"] - a["tempo_conclusao"]) / b["tempo_conclusao"] * 100 for a, b in pares]
+                reducao_proc = [(b["tempo_processamento"] - a["tempo_processamento"]) / b["tempo_processamento"] * 100
+                                for a, b in pares]
+                diferencas = [b["tempo_conclusao"] - a["tempo_conclusao"] for a, b in pares]
+                comparacoes.append({
+                    "cenario": nome,
+                    "estrutura": estrutura,
+                    "referencia": referencia,
+                    "pares": len(pares),
+                    "ganho_tempo_media": statistics.mean(ganho_tempo),
+                    "ganho_tempo_ic95": _ic95(ganho_tempo),
+                    "ganho_tempo_min": min(ganho_tempo),
+                    "ganho_tempo_max": max(ganho_tempo),
+                    "reducao_processamento_media": statistics.mean(reducao_proc),
+                    "reducao_processamento_ic95": _ic95(reducao_proc),
+                    "seeds_mais_rapida": sum(1 for d in diferencas if d > 0),
+                    "p_valor_tempo": _p_pareado(diferencas),
+                })
+
+    return resumo, comparacoes
+
+
+def imprimir_lote(resumo, comparacoes):
+    _titulo("RESUMO DO LOTE (média ± desvio padrão)")
+    cab = (f"  {'Cenário':<10}{'Estrutura':<12}{'Execuções':>10}{'Tempo de conclusão':>28}"
+           f"{'Tempo de processamento':>28}{'Vazão efetiva':>20}")
+    print(cab)
+    print("  " + "-" * (len(cab) - 2))
+
+    def _media_dp(linha, prefixo, casas):
+        media, dp = linha.get(f"{prefixo}_media"), linha.get(f"{prefixo}_dp")
+        if media is None:
+            return "-"
+        return _num(media, casas) + (f" ± {_num(dp, casas)}" if dp is not None else "")
+
+    for linha in resumo:
+        execucoes = f"{linha['concluidas']}/{linha['execucoes']}"
+        print(f"  {linha['cenario']:<10}{linha['estrutura']:<12}{execucoes:>10}"
+              f"{_media_dp(linha, 'tempo_conclusao', 0):>28}{_media_dp(linha, 'tempo_processamento', 0):>28}"
+              f"{_media_dp(linha, 'vazao_efetiva', 2):>20}")
+    print("  Tempos em ut | vazão efetiva em pacotes a cada 1.000 ut | execuções = concluídas/total")
+
+    if comparacoes:
+        _titulo("COMPARAÇÕES PAREADAS (mesma seed)", "-")
+        for c in comparacoes:
+            p = c["p_valor_tempo"]
+            p_txt = "-" if p is None else ("< 0,001" if p < 0.001 else _num(p, 3))
+            print(f"  {c['cenario']:<10}{c['estrutura']} x {c['referencia']}: "
+                  f"tempo {_pct(c['ganho_tempo_media'])} menor | processamento {_pct(c['reducao_processamento_media'])} menor | "
+                  f"mais rápida em {c['seeds_mais_rapida']}/{c['pares']} seeds | p = {p_txt}")
+        print("  Valores negativos indicam que a estrutura foi pior que a referência naquela métrica.")
+
+
+def executar_lote(cenarios, estruturas, seeds, pasta, workers=None):
+    """
+    Roda cada cenário para cada estrutura e cada seed, em processos paralelos, e grava em pasta:
+      execucoes.jsonl          uma linha por execução, gravada ao terminar (permite retomar)
+      execucoes.csv            todas as execuções, ordenadas
+      resumo.csv               média, desvio padrão, IC 95%, mediana, mínimo e máximo
+      comparacoes_pareadas.csv ganho de tempo, redução de processamento e p-valor (mesma seed)
+
+    cenarios: dicionário {nome: cfg}, com cfg no mesmo formato de executar() (a SEED é ignorada).
+    Se o lote for interrompido, rodar de novo com a mesma pasta continua de onde parou.
+    """
+    seeds = list(seeds)
+    os.makedirs(pasta, exist_ok=True)
+    caminho_jsonl = os.path.join(pasta, "execucoes.jsonl")
+
+    execucoes = []
+    if os.path.exists(caminho_jsonl):
+        with open(caminho_jsonl, encoding="utf-8") as f:
+            execucoes = [json.loads(linha) for linha in f if linha.strip()]
+    feitas = {(e["cenario"], e["estrutura"], e["seed"]) for e in execucoes}
+
+    pendentes = [(nome, cfg, estrutura, seed)
+                 for nome, cfg in cenarios.items() for estrutura in estruturas for seed in seeds
+                 if (nome, estrutura, seed) not in feitas]
+    workers = workers or max(1, (os.cpu_count() or 2) - 1)
+
+    _titulo("LOTE")
+    _linha("Cenários", ", ".join(cenarios))
+    _linha("Estruturas", ", ".join(estruturas))
+    _linha("Seeds", f"{seeds[0]} a {seeds[-1]} ({len(seeds)} por cenário e estrutura)" if seeds else "nenhuma")
+    _linha("Execuções", f"{len(pendentes)} a rodar ({len(feitas)} já gravadas em {caminho_jsonl})")
+    _linha("Processos em paralelo", str(workers))
+
+    if pendentes:
+        inicio = time.time()
+        with ProcessPoolExecutor(max_workers=workers, initializer=silenciar_logs) as pool, \
+                open(caminho_jsonl, "a", encoding="utf-8") as saida:
+            futuros = [pool.submit(_simular_execucao, *job) for job in pendentes]
+            for i, futuro in enumerate(as_completed(futuros), 1):
+                e = futuro.result()
+                saida.write(json.dumps(e, ensure_ascii=False) + "\n")
+                saida.flush()
+                execucoes.append(e)
+                if i % 10 == 0 or i == len(pendentes):
+                    decorrido = time.time() - inicio
+                    restante = decorrido / i * (len(pendentes) - i)
+                    print(f"  [{i}/{len(pendentes)}] {decorrido / 60:.1f} min decorridos, "
+                          f"~{restante / 60:.1f} min restantes", flush=True)
+
+    # considera só as seeds pedidas nesta chamada (o jsonl pode ter execuções de lotes anteriores)
+    seeds_pedidas = set(seeds)
+    execucoes = [e for e in execucoes
+                 if e["cenario"] in cenarios and e["estrutura"] in estruturas and e["seed"] in seeds_pedidas]
+    execucoes.sort(key=lambda e: (list(cenarios).index(e["cenario"]), estruturas.index(e["estrutura"]), e["seed"]))
+
+    resumo, comparacoes = consolidar_lote(execucoes, list(cenarios), estruturas)
+    _salvar_csv(os.path.join(pasta, "execucoes.csv"), execucoes)
+    if resumo:
+        _salvar_csv(os.path.join(pasta, "resumo.csv"), resumo)
+    if comparacoes:
+        _salvar_csv(os.path.join(pasta, "comparacoes_pareadas.csv"), comparacoes)
+
+    imprimir_lote(resumo, comparacoes)
+    print(f"\n  Arquivos gravados em: {os.path.abspath(pasta)}")
+    return execucoes, resumo, comparacoes
