@@ -18,8 +18,8 @@ from simulacao import executar, executar_lote
 # ====================================
 SEED = random.randrange(1_000_000)  # basta comentar essa linha para fundamentação em materiais e metodos
 
-#SEED = 2026
-NUM_CLIENTES   = 10
+SEED = 146
+NUM_CLIENTES   = 5
 NUM_PACOTES    = 4500
 WINDOW_SIZE    = 500
 BUFFER_SIZE    = WINDOW_SIZE * 2

@@ -1,37 +1,26 @@
-"""
-Lote dos experimentos do artigo: cenários C1, C2 e C3, cada estrutura executada
-NUM_EXECUCOES vezes com as seeds SEED_INICIAL, SEED_INICIAL + 1, ... (a mesma seed
-para as três estruturas, o que permite a comparação pareada).
-
-Com os valores abaixo (150 execuções, seeds 1 a 150) são 3 cenários x 3 estruturas
-x 150 seeds = 1.350 execuções. O resumo (média ± desvio padrão) e as comparações
-pareadas aparecem no terminal; nada é gravado em disco.
-"""
-
 from simulacao import executar_lote
 
 
-# ====================================
-NUM_EXECUCOES  = 150
-SEED_INICIAL   = 1
+NUM_EXECUCOES  = 1
+SEED_INICIAL   = 115
 ESTRUTURAS     = ["LinkedList", "SkipList", "HashTable"]
-PROCESSOS      = None   # processos em paralelo (None = núcleos da máquina - 1)
+PROCESSOS      = 8
 
-# parâmetros comuns a todos os cenários
+# parametrização
 LATENCIA       = 300
-NUM_PACOTES    = 4500
+NUM_PACOTES    = 500
 WINDOW_SIZE    = 500
 BUFFER_SIZE    = WINDOW_SIZE * 2
 PERDA          = 0.05
 UNTIL          = 500_000_000
 
-# cenário: (número de nós, desvio padrão da latência relativo à média)
+# cenarios (número de nós, desvio padrão)
 CENARIOS = {
     "C1": (5, 0.05),    # base
-    "C2": (5, 0.30),    # dispersão temporal (jitter)
+    "C2": (5, 0.30),    # jitter
     "C3": (10, 0.15),   # escalabilidade topológica
 }
-# ===========================================================
+
 
 
 def _cfg(num_clientes, desvio_relativo):
@@ -42,7 +31,7 @@ def _cfg(num_clientes, desvio_relativo):
         "BUFFER_SIZE": BUFFER_SIZE,
         "LATENCIA": LATENCIA,
         "PERDA": PERDA,
-        "VARIANCIA": (desvio_relativo * LATENCIA) ** 2,   # ex.: 15% de 300 -> desvio 45 -> variância 2025
+        "VARIANCIA": (desvio_relativo * LATENCIA) ** 2,
         "UNTIL": UNTIL,
     }
 

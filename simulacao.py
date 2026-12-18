@@ -323,7 +323,7 @@ def _estatisticas(valores, prefixo):
 
 
 def consolidar_lote(execucoes, cenarios, estruturas):
-    """Resumo por cenário/estrutura e comparações pareadas (mesma seed) entre estruturas."""
+    #Resumo cenário/estrutura e comparações pareadas
     indice = {(e["cenario"], e["estrutura"], e["seed"]): e for e in execucoes}
     resumo, comparacoes = [], []
 
@@ -340,8 +340,7 @@ def consolidar_lote(execucoes, cenarios, estruturas):
             linha.update(_estatisticas([e["perdas_enlace"] for e in grupo], "perdas_enlace"))
             resumo.append(linha)
 
-        # cada estrutura é comparada com as anteriores da lista (ex.: SkipList x LinkedList,
-        # HashTable x LinkedList, HashTable x SkipList), usando só as seeds em que as duas concluíram
+        # comparações entre estruturas
         for i, referencia in enumerate(estruturas):
             for estrutura in estruturas[i + 1:]:
                 pares = [(indice[(nome, estrutura, s)], indice[(nome, referencia, s)]) for s in seeds
@@ -389,7 +388,7 @@ def imprimir_lote(resumo, comparacoes):
         print(f"  {linha['cenario']:<10}{linha['estrutura']:<12}{execucoes:>10}"
               f"{_media_dp(linha, 'tempo_conclusao', 0):>28}{_media_dp(linha, 'tempo_processamento', 0):>28}"
               f"{_media_dp(linha, 'vazao_efetiva', 2):>20}")
-    print("  Tempos em ut | vazão efetiva em pacotes a cada 1.000 ut | execuções = concluídas/total")
+    #print("  Tempos em ut | vazão efetiva em pacotes a cada 1.000 ut | execuções = concluídas/total")
 
     if comparacoes:
         _titulo("COMPARAÇÕES PAREADAS (mesma seed)", "-")
@@ -405,7 +404,7 @@ def imprimir_lote(resumo, comparacoes):
                   f"processamento {_menor_maior(c['reducao_processamento_media'])} | "
                   f"mais rápida em {c['seeds_mais_rapida']}/{c['pares']} seeds | p = {p_txt}")
         if any(c["p_valor_tempo"] is None for c in comparacoes):
-            print("  p = - quando há menos de duas seeds (não há variação para o teste).")
+            print("  p = - sem variação.")
 
 
 def executar_lote(cenarios, estruturas, seeds, workers=None):
