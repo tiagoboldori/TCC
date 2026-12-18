@@ -4,9 +4,8 @@ NUM_EXECUCOES vezes com as seeds SEED_INICIAL, SEED_INICIAL + 1, ... (a mesma se
 para as três estruturas, o que permite a comparação pareada).
 
 Com os valores abaixo (150 execuções, seeds 1 a 150) são 3 cenários x 3 estruturas
-x 150 seeds = 1.350 execuções. Os resultados vão para PASTA, em CSV:
-  execucoes.csv, resumo.csv e comparacoes_pareadas.csv
-Se o lote for interrompido, rodar de novo com a mesma PASTA continua de onde parou.
+x 150 seeds = 1.350 execuções. O resumo (média ± desvio padrão) e as comparações
+pareadas aparecem no terminal; nada é gravado em disco.
 """
 
 from simulacao import executar_lote
@@ -16,7 +15,6 @@ from simulacao import executar_lote
 NUM_EXECUCOES  = 150
 SEED_INICIAL   = 1
 ESTRUTURAS     = ["LinkedList", "SkipList", "HashTable"]
-PASTA          = "resultados/lote_artigo"
 PROCESSOS      = None   # processos em paralelo (None = núcleos da máquina - 1)
 
 # parâmetros comuns a todos os cenários
@@ -54,4 +52,4 @@ if __name__ == "__main__":
     executar_lote({nome: _cfg(*parametros) for nome, parametros in CENARIOS.items()},
                   ESTRUTURAS,
                   seeds=range(SEED_INICIAL, SEED_INICIAL + NUM_EXECUCOES),
-                  pasta=PASTA, workers=PROCESSOS)
+                  workers=PROCESSOS)
