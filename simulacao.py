@@ -14,6 +14,7 @@ seed) e grava os resultados e as estatísticas em CSV.
 """
 
 import csv
+import hashlib
 import json
 import math
 import os
@@ -269,6 +270,12 @@ def silenciar_logs():
         mod.print = _sem_print
 
 
+def _assinatura(cfg):
+    """Identifica os parâmetros do cenário (sem a SEED), para não misturar lotes com configurações diferentes."""
+    parametros = {k: v for k, v in cfg.items() if k != "SEED"}
+    return hashlib.sha1(json.dumps(parametros, sort_keys=True).encode()).hexdigest()[:10]
+
+
 def _simular_execucao(nome_cenario, cfg, estrutura, seed):
     """Uma execução do lote: cenário + estrutura + seed. Roda num processo do pool."""
     inicio = time.time()
@@ -276,6 +283,7 @@ def _simular_execucao(nome_cenario, cfg, estrutura, seed):
     conclusao = r["conclusao"] if r["concluiu"] else None
     return {
         "cenario": nome_cenario,
+        "config": _assinatura(cfg),
         "estrutura": estrutura,
         "seed": seed,
         "concluiu": r["concluiu"],
@@ -408,13 +416,18 @@ def imprimir_lote(resumo, comparacoes):
 
     if comparacoes:
         _titulo("COMPARAÇÕES PAREADAS (mesma seed)", "-")
+
+        def _menor_maior(valor):
+            return f"{_pct(abs(valor))} {'menor' if valor >= 0 else 'maior'}"
+
         for c in comparacoes:
             p = c["p_valor_tempo"]
             p_txt = "-" if p is None else ("< 0,001" if p < 0.001 else _num(p, 3))
             print(f"  {c['cenario']:<10}{c['estrutura']} x {c['referencia']}: "
-                  f"tempo {_pct(c['ganho_tempo_media'])} menor | processamento {_pct(c['reducao_processamento_media'])} menor | "
+                  f"tempo {_menor_maior(c['ganho_tempo_media'])} | "
+                  f"processamento {_menor_maior(c['reducao_processamento_media'])} | "
                   f"mais rápida em {c['seeds_mais_rapida']}/{c['pares']} seeds | p = {p_txt}")
-        print("  Valores negativos indicam que a estrutura foi pior que a referência naquela métrica.")
+        print("  p = - quando há menos de duas seeds (não há variação para o teste).")
 
 
 def executar_lote(cenarios, estruturas, seeds, pasta, workers=None):
@@ -427,16 +440,23 @@ def executar_lote(cenarios, estruturas, seeds, pasta, workers=None):
 
     cenarios: dicionário {nome: cfg}, com cfg no mesmo formato de executar() (a SEED é ignorada).
     Se o lote for interrompido, rodar de novo com a mesma pasta continua de onde parou.
+    Execuções gravadas com parâmetros diferentes (ex.: outro número de pacotes) não são
+    reaproveitadas: rodam de novo. Se o código do simulador mudar, use outra pasta.
     """
     seeds = list(seeds)
     os.makedirs(pasta, exist_ok=True)
     caminho_jsonl = os.path.join(pasta, "execucoes.jsonl")
+    assinaturas = {nome: _assinatura(cfg) for nome, cfg in cenarios.items()}
+
+    def _mesma_config(e):
+        return e.get("config") == assinaturas.get(e["cenario"])
 
     execucoes = []
     if os.path.exists(caminho_jsonl):
         with open(caminho_jsonl, encoding="utf-8") as f:
             execucoes = [json.loads(linha) for linha in f if linha.strip()]
-    feitas = {(e["cenario"], e["estrutura"], e["seed"]) for e in execucoes}
+    ignoradas = sum(1 for e in execucoes if e["cenario"] in cenarios and not _mesma_config(e))
+    feitas = {(e["cenario"], e["estrutura"], e["seed"]) for e in execucoes if _mesma_config(e)}
 
     pendentes = [(nome, cfg, estrutura, seed)
                  for nome, cfg in cenarios.items() for estrutura in estruturas for seed in seeds
@@ -448,6 +468,8 @@ def executar_lote(cenarios, estruturas, seeds, pasta, workers=None):
     _linha("Estruturas", ", ".join(estruturas))
     _linha("Seeds", f"{seeds[0]} a {seeds[-1]} ({len(seeds)} por cenário e estrutura)" if seeds else "nenhuma")
     _linha("Execuções", f"{len(pendentes)} a rodar ({len(feitas)} já gravadas em {caminho_jsonl})")
+    if ignoradas:
+        _linha("Ignoradas", f"{ignoradas} execuções gravadas com outros parâmetros (não entram no resultado)")
     _linha("Processos em paralelo", str(workers))
 
     if pendentes:
@@ -466,10 +488,12 @@ def executar_lote(cenarios, estruturas, seeds, pasta, workers=None):
                     print(f"  [{i}/{len(pendentes)}] {decorrido / 60:.1f} min decorridos, "
                           f"~{restante / 60:.1f} min restantes", flush=True)
 
-    # considera só as seeds pedidas nesta chamada (o jsonl pode ter execuções de lotes anteriores)
+    # considera só as execuções desta configuração e das seeds pedidas
+    # (o jsonl pode ter execuções de lotes anteriores)
     seeds_pedidas = set(seeds)
     execucoes = [e for e in execucoes
-                 if e["cenario"] in cenarios and e["estrutura"] in estruturas and e["seed"] in seeds_pedidas]
+                 if e["cenario"] in cenarios and _mesma_config(e)
+                 and e["estrutura"] in estruturas and e["seed"] in seeds_pedidas]
     execucoes.sort(key=lambda e: (list(cenarios).index(e["cenario"]), estruturas.index(e["estrutura"]), e["seed"]))
 
     resumo, comparacoes = consolidar_lote(execucoes, list(cenarios), estruturas)
